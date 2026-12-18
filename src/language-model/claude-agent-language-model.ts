@@ -55,9 +55,11 @@ export class Model implements LanguageModelV3 {
     // Branches offer the chat's tools and system prompt so Claude reuses the chat's prompt cache.
     const offered = primary || branch ? tools : []
     const convert = ConvertClaudeStream.make(offered)
-    // Titles are standalone tasks, so OpenCode's system prompt replaces Claude Code's.
+    // /btw and llm() both use "generate", but only /btw has a source session to reuse.
     const system =
-      primary || branch ? ClaudeSystemPrompt.make(agent, instructions) : ClaudeSystemPrompt.utility(options.prompt)
+      primary || sourceID !== undefined
+        ? ClaudeSystemPrompt.make(agent, instructions)
+        : ClaudeSystemPrompt.utility(options.prompt)
     let cancelled = false
     let task: Promise<void>
     const stream = new ReadableStream({
