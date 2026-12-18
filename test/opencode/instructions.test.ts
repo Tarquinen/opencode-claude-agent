@@ -12,6 +12,44 @@ import { FakeIO } from "../lib/fake-io.js"
 import { TestOpenCode } from "../lib/opencode.js"
 
 describe("OpenCode instruction forwarding", () => {
+  it.live("forwards the caller's system prompt on a history-free generate request", () =>
+    Effect.gen(function* () {
+      const claude = FakeClaude.make(
+        [FakeClaude.expectStartup(), FakeClaude.expectTurn({ recording: "utility" }), FakeClaude.expectInterrupt()],
+        { probes: true },
+      )
+      // The pinned SDK predates history: false. Supply the same standalone request through its generate hook.
+      const standalone = define({
+        id: "standalone-fixture",
+        effect: Effect.fn(function* (ctx) {
+          yield* ctx.session.hook("generate", (event) =>
+            Effect.sync(() => {
+              Object.assign(event, { history: false })
+              event.system = [{ type: "text", text: "Classify the issue." }]
+            }),
+          )
+        }),
+      })
+      const test = yield* TestOpenCode.start({ io: FakeIO.make({ claude }), before: [standalone] })
+      yield* TestOpenCode.connect(test.opencode)
+      const session = yield* test.opencode.session.create({
+        title: "Standalone fixture",
+        location: { directory: Location.PublicRef.fields.directory.make(test.directory) },
+        model: Model.Ref.make({ providerID: ClaudeProvider.ID, id: Model.ID.make("haiku") }),
+      })
+      yield* test.opencode.session.generate({ sessionID: session.id, prompt: "Save crashes." })
+      const run = claude.runs.find((run) => run.args.includes("--include-partial-messages"))!
+      const init = run.received.find((message) => message.request?.subtype === "initialize").request
+      expect(init.systemPrompt).toEqual(["Classify the issue."])
+      expect(init.appendSystemPrompt).toBeUndefined()
+      expect(run.args).toContain("--no-session-persistence")
+      expect(run.received.find((message) => message.type === "user").message.content).toEqual([
+        { type: "text", text: "Save crashes." },
+      ])
+      claude.check()
+    }),
+  )
+
   it.live(
     "keeps instruction files on primary and generate calls, restarting only when the effective role changes",
     () =>
